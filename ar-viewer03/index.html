@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AR Connect">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="theme-color" content="#000000">
+  <title>AR Viewer — 卓上 / 空中</title>
+
+  <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@3.4.7/aframe/build/aframe-ar.js"></script>
+  <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #0b0c10;
+      --panel: #15171e;
+      --line: rgba(255,255,255,0.12);
+      --text: #e8e8f0;
+      --sub: #9aa0b4;
+      --accent: #5b8cff;
+      --accent2: #34d399;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #000; color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      overscroll-behavior: none; touch-action: manipulation;
+    }
+
+    /* AR.js のシーン・カメラ映像は裏で動かし、合成結果を #out に描く */
+    #arScene { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; }
+    #remoteVideo, #testVideo {
+      position: fixed; left: 0; top: 0; width: 2px; height: 2px;
+      opacity: 0; pointer-events: none; z-index: 0;
+    }
+    #out {
+      position: fixed; inset: 0; width: 100vw; height: 100vh;
+      z-index: 10; background: #000; display: none;
+    }
+
+    /* ---------- セットアップ画面 ---------- */
+    #setup {
+      position: fixed; inset: 0; z-index: 40; background: var(--bg);
+      overflow-y: auto; display: flex; justify-content: center;
+      padding: max(24px, env(safe-area-inset-top)) 18px 32px;
+    }
+    .wrap { width: 100%; max-width: 440px; }
+    .eyebrow { font-size: 11px; letter-spacing: .2em; color: var(--sub); text-align: center; margin-top: 8px; }
+    h1 { font-size: 21px; text-align: center; margin: 8px 0 4px; }
+    .lead { font-size: 13px; color: var(--sub); text-align: center; margin: 0 0 18px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--line);
+      border-radius: 16px; padding: 16px;
+    }
+    label.cap { display: block; font-size: 12px; color: var(--sub); margin: 12px 0 6px; }
+    label.cap:first-child { margin-top: 0; }
+    input[type=text] {
+      width: 100%; padding: 12px 14px; font-size: 16px; color: var(--text);
+      background: #0e1015; border: 1px solid var(--line); border-radius: 10px; outline: none;
+    }
+    input[type=text]:focus { border-color: var(--accent); }
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .seg button {
+      padding: 10px 8px; border-radius: 10px; border: 1px solid var(--line);
+      background: #0e1015; color: var(--text); font-size: 14px; cursor: pointer; line-height: 1.35;
+    }
+    .seg button small { display: block; font-size: 11px; color: var(--sub); }
+    .seg button.active { border-color: var(--accent); background: rgba(91,140,255,0.14); }
+    .primary {
+      width: 100%; margin-top: 16px; padding: 14px; font-size: 16px; font-weight: 700;
+      border: 0; border-radius: 12px; background: var(--accent); color: #fff; cursor: pointer;
+    }
+    .primary:disabled { opacity: .5; }
+    .ghost {
+      width: 100%; margin-top: 8px; padding: 11px; font-size: 14px;
+      border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--text); cursor: pointer;
+    }
+    #setupStatus { min-height: 20px; font-size: 13px; color: #fbbf24; text-align: center; margin-top: 10px; }
+    .tips { font-size: 12px; color: var(--sub); line-height: 1.7; margin-top: 14px; }
+    .tips a { color: var(--accent); }
+    .hidden { display: none !important; }
+
+    /* ---------- 実行中メニュー ---------- */
+    #menuBtn {
+      position: fixed; z-index: 50; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+      width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line);
+      background: rgba(0,0,0,0.55); color: #fff; font-size: 18px; display: none; cursor: pointer;
+    }
+    #panel {
+      position: fixed; z-index: 45; top: 0; right: 0; bottom: 0; width: min(360px, 92vw);
+      background: rgba(12,13,18,0.94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      border-left: 1px solid var(--line); overflow-y: auto;
+      padding: max(60px, env(safe-area-inset-top)) 16px 24px; transform: translateX(105%);
+      transition: transform .2s ease;
+    }
+    #panel.open { transform: translateX(0); }
+    #panel h3 { font-size: 12px; color: var(--sub); font-weight: 600; letter-spacing: .08em; margin: 16px 0 8px; }
+    #panel h3:first-child { margin-top: 0; }
+    .row { margin: 10px 0; }
+    .row .lbl { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+    .row .lbl span:last-child { color: var(--accent2); font-variant-numeric: tabular-nums; }
+    .row input[type=range] { width: 100%; accent-color: var(--accent); }
+    .check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 10px 0; }
+    .check input { width: 18px; height: 18px; accent-color: var(--accent); }
+    .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btns button {
+      padding: 10px; border-radius: 10px; border: 1px solid var(--line);
+      background: #0e1015; color: var(--text); font-size: 13px; cursor: pointer;
+    }
+    .btns button.wide { grid-column: 1 / -1; background: rgba(91,140,255,0.16); border-color: var(--accent); }
+    #liveStatus { font-size: 12px; color: var(--sub); margin-top: 14px; line-height: 1.6; }
+  </style>
+</head>
+<body>
+
+  <!-- ========== AR.js（マーカー検出 + 3D描画。表示は #out に合成） ========== -->
+  <a-scene id="arScene" embedded
+    vr-mode-ui="enabled: false"
+    renderer="antialias: true; alpha: true; preserveDrawingBuffer: true; logarithmicDepthBuffer: true;"
+    arjs="sourceType: webcam; debugUIEnabled: false; detectionMode: mono_and_matrix; matrixCodeType: 3x3;">
+    <a-marker preset="hiro" id="hiroMarker"
+      smooth="true" smooth-count="5" smooth-tolerance="0.01" smooth-threshold="2"></a-marker>
+    <a-entity camera></a-entity>
+  </a-scene>
+
+  <video id="remoteVideo" playsinline webkit-playsinline autoplay></video>
+  <canvas id="out"></canvas>
+
+  <!-- ========== セットアップ ========== -->
+  <div id="setup">
+    <div class="wrap">
+      <div class="eyebrow">AR CONNECT — VIEWER</div>
+      <h1>ARで映像を見る（卓上 / 空中）</h1>
+      <p class="lead">PCと同じ合言葉を入力して接続</p>
+
+      <div class="card">
+        <label class="cap">合言葉</label>
+        <input type="text" id="roomInput" placeholder="例: summer2025" autocomplete="off">
+
+        <label class="cap">提示位置</label>
+        <div class="seg" id="setupMode">
+          <button data-v="table">🟫 卓上<small>机の上に映像を置く</small></button>
+          <button data-v="air">☁️ 空中<small>空間に映像を浮かべる</small></button>
+        </div>
+
+        <div id="setupAnchorWrap">
+          <label class="cap">固定方法</label>
+          <div class="seg" id="setupAnchor">
+            <button data-v="marker">📍 マーカーあり<small>Hiroマーカーに合わせる</small></button>
+            <button data-v="gyro">🧭 マーカーなし<small>ジャイロで空間に固定</small></button>
+          </div>
+        </div>
+
+        <label class="cap">表示</label>
+        <div class="seg" id="setupStereo">
+          <button data-v="1">🥽 二眼<small>VR SHINECON用</small></button>
+          <button data-v="0">📱 単眼<small>スマホ画面で確認</small></button>
+        </div>
+
+        <button class="primary" id="connectBtn">接続する</button>
+        <button class="ghost" id="testBtn">テスト映像で試す（PC不要）</button>
+        <div id="setupStatus"></div>
+      </div>
+
+      <div class="tips">
+        ・「マーカーあり」は <a href="https://raw.githubusercontent.com/AR-js-org/AR.js/master/data/images/hiro.png" target="_blank" rel="noopener">Hiroマーカー</a> を印刷して机に置いてください。<br>
+        ・「マーカーなし」は開始時に見ている方向へ映像を置きます（卓上なら視線の先の机の上）。頭の回転には追従しますが、体ごと移動するとずれるので、座ったまま使ってください。ずれたらダブルタップで置き直せます。<br>
+        ・スマホは横向きにしてゴーグルに入れます。レンズとのずれはメニュー（☰）の「レンズ間隔」「カメラ倍率」で調整できます。<br>
+        ・画面をダブルタップすると位置をリセット（再スキャン／正面に再配置）します。<br>
+        ・iPhoneはSafariの共有ボタンから「ホーム画面に追加」し、そのアイコンから開くとURLバーなしで表示できます。<br>
+        ・URLで初期値を指定できます：<code>?room=xxx&amp;mode=table|air&amp;anchor=marker|gyro&amp;stereo=1|0</code>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== 実行中メニュー ========== -->
+  <button id="menuBtn">☰</button>
+  <div id="panel">
+    <h3>提示位置</h3>
+    <div class="seg" id="pMode">
+      <button data-v="table">🟫 卓上</button>
+      <button data-v="air">☁️ 空中</button>
+    </div>
+    <div class="seg" id="pAnchor" style="margin-top:8px">
+      <button data-v="marker">📍 マーカーあり</button>
+      <button data-v="gyro">🧭 マーカーなし</button>
+    </div>
+
+    <h3>映像の配置</h3>
+    <div id="sliders"></div>
+    <label class="check only-air-marker"><input type="checkbox" id="cFace"> 映像を常に自分の方へ向ける</label>
+    <label class="check only-marker"><input type="checkbox" id="cHold"> マーカーが外れてもジャイロで位置を保持</label>
+
+    <h3>ゴーグル調整</h3>
+    <div class="seg" id="pStereo">
+      <button data-v="1">🥽 二眼</button>
+      <button data-v="0">📱 単眼</button>
+    </div>
+    <div id="sliders2"></div>
+
+    <h3>操作</h3>
+    <div class="btns">
+      <button class="wide" id="resetBtn">🔄 位置リセット</button>
+      <button id="muteBtn">🔊 音声ON</button>
+      <button id="fsBtn">⛶ 全画面</button>
+      <button id="defaultsBtn">↺ 調整を初期化</button>
+      <button id="quitBtn">✕ 切断</button>
+    </div>
+    <div id="liveStatus"></div>
+  </div>
+
+<script>
+/* =========================================================
+   設定
+   ========================================================= */
+const ROOM_PREFIX = "arconnect-room-";   // 既存のPC側Senderと同じID規則
+const STORE_KEY = "arviewer-table-air-v1";
+
+const DEFAULTS = {
+  mode: "table",       // table | air
+  anchor: "marker",    // 固定方法: marker（マーカーあり）| gyro（マーカーなし）
+  stereo: true,
+  // 卓上・空中(マーカー)：長さの単位は「マーカー1辺 = 1」
+  size: 3.0,           // 映像の横幅
+  tilt: 0,             // 卓上：起こす角度（0 = 平置き）
+  height: 1.5,         // 空中：マーカー面から映像下端までの高さ
+  offX: 0,             // 左右オフセット
+  offZ: 0,             // 前後オフセット（+ で手前）
+  faceUser: true,
+  holdWithGyro: true,
+  // 卓上(マーカーなし)：単位はcm
+  tableW: 30,          // 映像の横幅
+  eyeH: 45,            // 目（スマホ）から机面までの高さ
+  // 空中(マーカーなし)
+  airDeg: 40,          // 見かけの横幅（視野角）
+  airPitch: 0,         // 上下オフセット（度）
+  // ゴーグル
+  zoom: 0.75,          // カメラ映像の倍率（二眼時）
+  ipd: 0,              // レンズ間隔調整 px（+ で左右の像を外側へ）
+  vshift: 0,           // 上下位置 px
+  disparity: 0         // 合成映像の視差 px（+ で手前に見える）
+};
+
+function loadSettings() {
+  try { return JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch (_) { return {}; }
+}
+function saveSettings() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (_) {}
+}
+const S = Object.assign({}, DEFAULTS, loadSettings());
+
+// URLパラメータで上書き（実験条件の切り替え用）
+const QS = new URLSearchParams(location.search);
+if (QS.get("mode") === "table" || QS.get("mode") === "air") S.mode = QS.get("mode");
+if (QS.get("anchor") === "marker" || QS.get("anchor") === "gyro") S.anchor = QS.get("anchor");
+if (QS.has("stereo")) S.stereo = QS.get("stereo") !== "0";
+
+const $ = id => document.getElementById(id);
+const remoteVideo = $("remoteVideo");
+const out = $("out");
+const octx = out.getContext("2d");
+const sceneEl = $("arScene");
+const hiroMarker = $("hiroMarker");
+
+if (QS.get("room")) $("roomInput").value = QS.get("room");
+
+/* =========================================================
+   セグメントボタン（セットアップ & パネル共通）
+   ========================================================= */
+function bindSeg(containerId, key, parse) {
+  const c = $(containerId);
+  c.querySelectorAll("button").forEach(b => {
+    b.addEventListener("click", () => {
+      S[key] = parse ? parse(b.dataset.v) : b.dataset.v;
+      saveSettings();
+      refreshUI();
+      if (key === "mode" || key === "anchor") onModeChanged();
+    });
+  });
+}
+function paintSeg(containerId, value) {
+  $(containerId).querySelectorAll("button").forEach(b => {
+    b.classList.toggle("active", String(b.dataset.v) === String(value));
+  });
+}
+const parseBool = v => v === "1";
+bindSeg("setupMode", "mode");
+bindSeg("setupAnchor", "anchor");
+bindSeg("setupStereo", "stereo", parseBool);
+bindSeg("pMode", "mode");
+bindSeg("pAnchor", "anchor");
+bindSeg("pStereo", "stereo", parseBool);
+
+/* =========================================================
+   スライダー
+   ========================================================= */
+const SLIDERS = [
+  // [key, label, min, max, step, unit, 表示条件クラス, 置き場所]
+  ["size",      "映像の幅（マーカー比）", 0.5, 10, 0.1, "×",  "only-marker",     "sliders"],
+  ["tilt",      "映像を起こす角度",       0,   90, 1,   "°",  "only-table",      "sliders"],
+  ["height",    "高さ（マーカーから）",   0,   8,  0.1, "",   "only-air-marker", "sliders"],
+  ["offX",      "左右位置",              -8,  8,  0.1, "",   "only-marker",     "sliders"],
+  ["offZ",      "前後位置（+で手前）",    -8,  8,  0.1, "",   "only-marker",     "sliders"],
+  ["tableW",    "映像の幅",               10,  100, 1,  "cm", "only-table-gyro", "sliders"],
+  ["eyeH",      "目から机までの高さ",      15,  100, 1,  "cm", "only-table-gyro", "sliders"],
+  ["airDeg",    "見かけの大きさ",         10,  100, 1,  "°",  "only-air-gyro",   "sliders"],
+  ["airPitch",  "上下位置",              -40, 40, 1,   "°",  "only-air-gyro",   "sliders"],
+  ["zoom",      "カメラ倍率",             0.4, 1.5, 0.01, "×", "only-stereo",     "sliders2"],
+  ["ipd",       "レンズ間隔",            -120, 120, 1, "px", "only-stereo",     "sliders2"],
+  ["vshift",    "上下位置",              -150, 150, 1, "px", "",                "sliders2"],
+  ["disparity", "視差（+で手前）",        -40, 40, 1,  "px", "only-stereo",     "sliders2"]
+];
+const sliderEls = {};
+SLIDERS.forEach(([key, label, min, max, step, unit, cls, where]) => {
+  const row = document.createElement("div");
+  row.className = "row " + cls;
+  row.innerHTML = `<div class="lbl"><span>${label}</span><span id="v_${key}"></span></div>
+    <input type="range" min="${min}" max="${max}" step="${step}">`;
+  const input = row.querySelector("input");
+  input.addEventListener("input", () => {
+    S[key] = parseFloat(input.value);
+    $("v_" + key).textContent = fmt(S[key], step) + unit;
+    saveSettings();
+  });
+  sliderEls[key] = { input, unit, step };
+  $(where).appendChild(row);
+});
+function fmt(v, step) { return step < 1 ? Number(v).toFixed(step < 0.1 ? 2 : 1) : String(Math.round(v)); }
+
+$("cFace").addEventListener("change", e => { S.faceUser = e.target.checked; saveSettings(); });
+$("cHold").addEventListener("change", e => { S.holdWithGyro = e.target.checked; saveSettings(); });
+
+function refreshUI() {
+  ["setupMode", "pMode"].forEach(id => paintSeg(id, S.mode));
+  ["setupAnchor", "pAnchor"].forEach(id => paintSeg(id, S.anchor));
+  ["setupStereo", "pStereo"].forEach(id => paintSeg(id, S.stereo ? "1" : "0"));
+
+  for (const key in sliderEls) {
+    const { input, unit, step } = sliderEls[key];
+    input.value = S[key];
+    $("v_" + key).textContent = fmt(S[key], step) + unit;
+  }
+  $("cFace").checked = !!S.faceUser;
+  $("cHold").checked = !!S.holdWithGyro;
+
+  const usesMarker = S.anchor === "marker";
+  const vis = {
+    "only-table": S.mode === "table",
+    "only-air-marker": S.mode === "air" && usesMarker,
+    "only-table-gyro": S.mode === "table" && !usesMarker,
+    "only-air-gyro": S.mode === "air" && !usesMarker,
+    "only-marker": usesMarker,
+    "only-stereo": S.stereo
+  };
+  for (const cls in vis) {
+    document.querySelectorAll("#panel ." + cls).forEach(el => el.classList.toggle("hidden", !vis[cls]));
+  }
+}
+refreshUI();
+
+/* =========================================================
+   ジャイロ（DeviceOrientation → カメラ姿勢クォータニオン）
+   ========================================================= */
+let devOri = null;
+window.addEventListener("deviceorientation", e => {
+  if (e.alpha !== null && e.beta !== null) devOri = e;
+});
+function requestGyroPermission() {
+  // iOS 13+ はユーザー操作の中で許可を求める必要がある
+  try {
+    if (typeof DeviceOrientationEvent !== "undefined" &&
+        typeof DeviceOrientationEvent.requestPermission === "function") {
+      DeviceOrientationEvent.requestPermission().catch(() => {});
+    }
+  } catch (_) {}
+}
+function screenAngleRad() {
+  let a = 0;
+  if (screen.orientation && typeof screen.orientation.angle === "number") a = screen.orientation.angle;
+  else if (typeof window.orientation === "number") a = window.orientation;
+  return a * Math.PI / 180;
+}
+const _zee = new THREE.Vector3(0, 0, 1);
+const _qa = new THREE.Quaternion();
+const _qb = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // カメラは -Z を向く
+const _eul = new THREE.Euler();
+function getDeviceQuat(outQ) {
+  if (!devOri) return false;
+  const d2r = THREE.MathUtils.degToRad;
+  _eul.set(d2r(devOri.beta), d2r(devOri.alpha), -d2r(devOri.gamma), "YXZ");
+  outQ.setFromEuler(_eul);
+  outQ.multiply(_qb);
+  outQ.multiply(_qa.setFromAxisAngle(_zee, -screenAngleRad()));
+  return true;
+}
+
+/* =========================================================
+   3Dオブジェクト（AR.jsシーン上。カメラは原点固定）
+   ========================================================= */
+let videoAspect = 9 / 16;     // 高さ / 幅
+let videoTexture = null;
+const videoMat = new THREE.MeshBasicMaterial({ color: 0x222222, side: THREE.DoubleSide, toneMapped: false });
+const frameMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
+const unitPlane = new THREE.PlaneGeometry(1, 1);
+
+function makeScreen() {
+  // 原点 = 映像の中心。scale で幅・高さを変える
+  const g = new THREE.Group();
+  const frame = new THREE.Mesh(unitPlane, frameMat);
+  frame.position.z = -0.003;
+  const vid = new THREE.Mesh(unitPlane, videoMat);
+  g.add(frame); g.add(vid);
+  g.userData = { frame, vid };
+  return g;
+}
+function sizeScreen(g, w) {
+  const h = w * videoAspect;
+  g.userData.vid.scale.set(w, h, 1);
+  const pad = Math.max(w, h) * 0.03;
+  g.userData.frame.scale.set(w + pad, h + pad, 1);
+  return h;
+}
+
+const anchor = new THREE.Group();       // マーカー姿勢（平滑化・保持済み）
+const tableScreen = makeScreen();       // 卓上：マーカー面に置く
+const airScreen = makeScreen();         // 空中：マーカー上空に立てる
+anchor.add(tableScreen);
+anchor.add(airScreen);
+anchor.visible = false;
+
+// マーカーなし用：ジャイロの座標系（Y=上、単位m）。毎フレーム頭の回転の逆を掛ける
+const worldRoot = new THREE.Group();
+const gyroScreen = makeScreen();        // 空中（マーカーなし）
+const tablePlace = new THREE.Group();   // 卓上（マーカーなし）の置き場所
+const tableGyroScreen = makeScreen();
+tablePlace.add(tableGyroScreen);
+worldRoot.add(gyroScreen);
+worldRoot.add(tablePlace);
+gyroScreen.visible = false;
+tablePlace.visible = false;
+
+function attachToScene() {
+  sceneEl.object3D.add(anchor);
+  sceneEl.object3D.add(worldRoot);
+}
+if (sceneEl.hasLoaded) attachToScene(); else sceneEl.addEventListener("loaded", attachToScene);
+
+function useVideoTexture(videoEl) {
+  if (videoTexture) videoTexture.dispose();
+  videoTexture = new THREE.VideoTexture(videoEl);
+  if ("colorSpace" in videoTexture) videoTexture.colorSpace = THREE.SRGBColorSpace;
+  videoTexture.minFilter = THREE.LinearFilter;
+  videoTexture.magFilter = THREE.LinearFilter;
+  videoMat.map = videoTexture;
+  videoMat.color.set(0xffffff);
+  videoMat.needsUpdate = true;
+  const upd = () => {
+    if (videoEl.videoWidth && videoEl.videoHeight) videoAspect = videoEl.videoHeight / videoEl.videoWidth;
+  };
+  videoEl.addEventListener("loadedmetadata", upd);
+  videoEl.addEventListener("resize", upd);
+  upd();
+}
+
+/* =========================================================
+   マーカー追跡（平滑化 + 消失時のジャイロ保持）
+   ========================================================= */
+let markerVisible = false;
+let markerLocked = false;
+hiroMarker.addEventListener("markerFound", () => { markerVisible = true; });
+hiroMarker.addEventListener("markerLost", () => { markerVisible = false; });
+
+const tPos = new THREE.Vector3(), tQuat = new THREE.Quaternion(), tScale = new THREE.Vector3();
+const lastPos = new THREE.Vector3(), lastQuat = new THREE.Quaternion(), lastScale = new THREE.Vector3(1, 1, 1);
+const qAtLast = new THREE.Quaternion();
+let hasQAtLast = false;
+const qCur = new THREE.Quaternion();
+const qDelta = new THREE.Quaternion();
+
+function updateMarkerAnchor(hasGyro) {
+  const mo = hiroMarker.object3D;
+  if (markerVisible && mo.visible) {
+    mo.updateMatrixWorld(true);
+    mo.matrixWorld.decompose(tPos, tQuat, tScale);
+    if (!markerLocked) {
+      anchor.position.copy(tPos); anchor.quaternion.copy(tQuat); anchor.scale.copy(tScale);
+      markerLocked = true;
+      flash(S.mode === "table" ? "📍 卓上に配置しました" : "📍 空中に配置しました");
+    } else {
+      anchor.position.lerp(tPos, 0.25);
+      anchor.quaternion.slerp(tQuat, 0.25);
+      anchor.scale.lerp(tScale, 0.25);
+    }
+    lastPos.copy(anchor.position); lastQuat.copy(anchor.quaternion); lastScale.copy(anchor.scale);
+    if (hasGyro) { qAtLast.copy(qCur); hasQAtLast = true; } else { hasQAtLast = false; }
+  } else if (markerLocked && S.holdWithGyro && hasGyro && hasQAtLast) {
+    // 最後に見えた時からの頭の回転ぶんだけ逆に回して、空間に留める
+    qDelta.copy(qCur).invert().multiply(qAtLast);
+    anchor.position.copy(lastPos).applyQuaternion(qDelta);
+    anchor.quaternion.copy(qDelta).multiply(lastQuat);
+    anchor.scale.copy(lastScale);
+  }
+  anchor.visible = markerLocked && S.anchor === "marker";
+}
+
+// 卓上レイアウト（マーカーあり・なし共通）。原点 = 机面上の置き場所
+function layoutTableScreen(g, w, offX, offZ, lift) {
+  const h = sizeScreen(g, w);
+  const t = THREE.MathUtils.degToRad(S.tilt);
+  // 平置き(-90°)から、奥側の辺を持ち上げるように起こす
+  g.rotation.set(-Math.PI / 2 + t, 0, 0);
+  g.position.set(offX, (h / 2) * Math.sin(t) + lift, offZ);
+}
+
+const _camLocal = new THREE.Vector3();
+function layoutMarkerScreens() {
+  const isTable = S.mode === "table";
+  tableScreen.visible = isTable;
+  airScreen.visible = !isTable;
+
+  if (isTable) {
+    layoutTableScreen(tableScreen, S.size, S.offX, S.offZ, 0.01);
+  } else {
+    const h = sizeScreen(airScreen, S.size);
+    airScreen.position.set(S.offX, S.height + h / 2, S.offZ);
+    let yaw = 0;
+    if (S.faceUser) {
+      anchor.updateMatrixWorld(true);
+      _camLocal.set(0, 0, 0);
+      anchor.worldToLocal(_camLocal);
+      yaw = Math.atan2(_camLocal.x - airScreen.position.x, _camLocal.z - airScreen.position.z);
+    }
+    airScreen.rotation.set(0, yaw, 0);
+  }
+}
+
+/* =========================================================
+   マーカーなし（ジャイロでワールド固定）
+   ・空中：配置時の正面に、指定の距離で浮かべる
+   ・卓上：配置時の視線と「目から机までの高さ」の仮想机面との交点に置く
+   ※ 回転のみ追跡（位置は追跡しない）ので、座ったまま使う前提
+   ========================================================= */
+const GYRO_DIST = 1.0;                  // 空中映像までの距離（m）
+const qGyroAnchor = new THREE.Quaternion();
+const qNoGyro = new THREE.Quaternion(); // ジャイロなし端末用の姿勢（単位回転）
+let gyroAnchorSet = false;
+let anchoredWithSensor = false;   // ジャイロ値で配置済みか
+const placeDir = new THREE.Vector3(0, -0.6, -1).normalize(); // 卓上の配置方向（ワールド）
+
+function recenterGyro() {
+  const has = getDeviceQuat(qCur);
+  const q = has ? qCur : qNoGyro;
+  // 空中：ロールを除いた正面
+  const e = new THREE.Euler().setFromQuaternion(q, "YXZ");
+  e.z = 0;
+  qGyroAnchor.setFromEuler(e);
+  // 卓上：視線方向を記録（ジャイロなし時は斜め下前方）
+  if (has) placeDir.set(0, 0, -1).applyQuaternion(q);
+  else placeDir.set(0, -0.6, -1).normalize();
+  gyroAnchorSet = true;
+  anchoredWithSensor = has;
+  return has;
+}
+
+const _local = new THREE.Vector3();
+function layoutGyroScreens(hasGyro) {
+  const active = S.anchor === "gyro";
+  worldRoot.visible = active;
+  gyroScreen.visible = active && S.mode === "air";
+  tablePlace.visible = active && S.mode === "table";
+  if (!active) return;
+
+  if (!gyroAnchorSet || (hasGyro && !anchoredWithSensor)) {
+    // ジャイロ値が届いた最初のフレームで配置し直す
+    if (recenterGyro()) flash("🧭 視線の先に配置しました");
+  }
+
+  // 頭の回転の逆をワールド全体に掛ける（カメラは原点固定のため）
+  if (hasGyro) worldRoot.quaternion.copy(qCur).invert();
+  else worldRoot.quaternion.identity();
+
+  if (S.mode === "air") {
+    const w = 2 * GYRO_DIST * Math.tan(THREE.MathUtils.degToRad(S.airDeg) / 2);
+    sizeScreen(gyroScreen, w);
+    const pitch = THREE.MathUtils.degToRad(S.airPitch);
+    _local.set(0, Math.tan(pitch) * GYRO_DIST, -GYRO_DIST).applyQuaternion(qGyroAnchor);
+    gyroScreen.position.copy(_local);
+    gyroScreen.quaternion.copy(qGyroAnchor);
+  } else {
+    const eyeH = S.eyeH / 100;
+    const dx = placeDir.x, dz = placeDir.z;
+    const horiz = Math.hypot(dx, dz) || 1;
+    // 視線が十分下を向いていれば机面との交点、そうでなければ前方50cm
+    let px, pz;
+    if (placeDir.y < -0.15) {
+      const t = eyeH / -placeDir.y;
+      px = dx * t; pz = dz * t;
+      const dist = Math.hypot(px, pz);
+      if (dist > 1.2) { px *= 1.2 / dist; pz *= 1.2 / dist; }
+    } else {
+      px = dx / horiz * 0.5; pz = dz / horiz * 0.5;
+    }
+    tablePlace.position.set(px, -eyeH, pz);
+    // 映像の上辺が奥、下辺が自分側になる向き
+    tablePlace.rotation.set(0, Math.atan2(-dx, -dz), 0);
+    layoutTableScreen(tableGyroScreen, S.tableW / 100, 0, 0, 0.002);
+  }
+}
+
+/* =========================================================
+   合成（カメラ映像 + 3D → 二眼 / 単眼）
+   ========================================================= */
+let flashMsg = "", flashUntil = 0;
+function flash(msg, ms = 2200) { flashMsg = msg; flashUntil = performance.now() + ms; }
+
+function camVideoEl() {
+  return document.getElementById("arjs-video") ||
+    [...document.querySelectorAll("video")].find(v => v !== remoteVideo && v.id !== "testVideo" && v.srcObject);
+}
+
+function resizeOut() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const W = window.innerWidth, H = window.innerHeight;
+  const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+  if (out.width !== pw || out.height !== ph) { out.width = pw; out.height = ph; }
+  return { W, H, dpr };
+}
+
+function guideText() {
+  if (S.anchor === "marker" && !markerLocked) return "Hiroマーカーを机に置いて映してください";
+  if (S.anchor === "gyro" && !devOri) return "ジャイロ未検出：映像は視界に固定されます";
+  return "";
+}
+
+function composite() {
+  const { W, H, dpr } = resizeOut();
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  octx.fillStyle = "#000";
+  octx.fillRect(0, 0, W, H);
+
+  const cam = camVideoEl();
+  const gl = sceneEl.canvas;
+  const camRect = cam ? cam.getBoundingClientRect() : null;
+  const glRect = gl ? gl.getBoundingClientRect() : null;
+  const eyes = S.stereo ? [0, 1] : [-1];
+  const guide = guideText();
+  const now = performance.now();
+
+  for (const e of eyes) {
+    let vx, vw, cx, z;
+    if (e < 0) { vx = 0; vw = W; cx = W / 2; z = 1; }
+    else {
+      vx = e * W / 2; vw = W / 2;
+      cx = vx + W / 4 + (e === 0 ? -S.ipd : S.ipd);
+      z = S.zoom;
+    }
+    const cy = H / 2 + S.vshift;
+
+    octx.save();
+    octx.beginPath(); octx.rect(vx, 0, vw, H); octx.clip();
+
+    octx.save();
+    octx.translate(cx, cy); octx.scale(z, z); octx.translate(-W / 2, -H / 2);
+    if (cam && cam.readyState >= 2 && camRect.width > 0) {
+      octx.drawImage(cam, camRect.left, camRect.top, camRect.width, camRect.height);
+    }
+    if (gl && glRect.width > 0) {
+      const d = e < 0 ? 0 : (e === 0 ? S.disparity : -S.disparity);
+      octx.drawImage(gl, glRect.left + d / z, glRect.top, glRect.width, glRect.height);
+    }
+    octx.restore();
+
+    // 文字は各目の中心付近に描く
+    const fs = Math.max(12, Math.round(vw * 0.034));
+    octx.font = `600 ${fs}px sans-serif`;
+    octx.textAlign = "center";
+    const tx = e < 0 ? W / 2 : cx;
+    if (guide) {
+      octx.fillStyle = "rgba(0,0,0,0.5)";
+      const tw = octx.measureText(guide).width + fs;
+      octx.fillRect(tx - tw / 2, H * 0.84 - fs, tw, fs * 1.6);
+      octx.fillStyle = "rgba(255,255,255,0.9)";
+      octx.fillText(guide, tx, H * 0.84 + fs * 0.1);
+    }
+    if (now < flashUntil && flashMsg) {
+      octx.fillStyle = "rgba(0,0,0,0.5)";
+      const tw = octx.measureText(flashMsg).width + fs;
+      octx.fillRect(tx - tw / 2, H * 0.12 - fs, tw, fs * 1.6);
+      octx.fillStyle = "#fff";
+      octx.fillText(flashMsg, tx, H * 0.12 + fs * 0.1);
+    }
+    octx.restore();
+  }
+
+  if (S.stereo) {
+    octx.fillStyle = "#000";
+    octx.fillRect(W / 2 - 1.5, 0, 3, H);
+  }
+}
+
+/* =========================================================
+   メインループ
+   ========================================================= */
+let running = false;
+function loop() {
+  if (!running) return;
+  const hasGyro = getDeviceQuat(qCur);
+  updateMarkerAnchor(hasGyro);
+  layoutMarkerScreens();
+  layoutGyroScreens(hasGyro);
+  composite();
+  updateLiveStatus(hasGyro);
+  requestAnimationFrame(loop);
+}
+
+let lastStatusAt = 0;
+function updateLiveStatus(hasGyro) {
+  const now = performance.now();
+  if (now - lastStatusAt < 500 || !$("panel").classList.contains("open")) return;
+  lastStatusAt = now;
+  const modeName = modeLabel();
+  $("liveStatus").innerHTML =
+    `モード：${modeName}<br>` +
+    `マーカー：${markerVisible ? "認識中" : (markerLocked ? "保持中" : "未検出")}<br>` +
+    `ジャイロ：${hasGyro ? "有効" : "なし"}<br>` +
+    `受信映像：${remoteVideo.videoWidth ? remoteVideo.videoWidth + "×" + remoteVideo.videoHeight : "—"}`;
+}
+
+function modeLabel() {
+  return (S.mode === "table" ? "🟫 卓上" : "☁️ 空中") +
+    (S.anchor === "gyro" ? "（マーカーなし）" : "（マーカーあり）");
+}
+
+function onModeChanged() {
+  if (!running) return;
+  if (S.anchor === "gyro") recenterGyro();
+  flash(modeLabel());
+}
+
+function resetPosition() {
+  if (S.anchor === "gyro") {
+    flash(recenterGyro() ? "🧭 視線の先に置き直しました" : "ジャイロが使えません");
+  } else {
+    markerLocked = false; hasQAtLast = false; anchor.visible = false;
+    flash("🔍 マーカーを再スキャン中");
+  }
+}
+
+/* =========================================================
+   開始・接続
+   ========================================================= */
+function startViewer() {
+  $("setup").classList.add("hidden");
+  out.style.display = "block";
+  $("menuBtn").style.display = "block";
+  running = true;
+  flash(modeLabel());
+  requestAnimationFrame(loop);
+}
+
+async function enterFullscreen(showHelp) {
+  const root = document.documentElement;
+  const req = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (req && !document.fullscreenElement && !document.webkitFullscreenElement) {
+    try {
+      await req.call(root);
+      if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(() => {});
+      return;
+    } catch (_) {}
+  }
+  const standalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  if (showHelp && !standalone) {
+    alert("iPhoneではSafariの共有ボタン →『ホーム画面に追加』→ 追加したアイコンから開くと、URLバーなしで全画面表示できます。");
+  }
+}
+
+function playRemote(stream) {
+  remoteVideo.srcObject = stream;
+  remoteVideo.muted = false;
+  remoteVideo.volume = 1.0;
+  const tryPlay = () => remoteVideo.play().then(() => useVideoTexture(remoteVideo)).catch(() => {
+    // iOSの自動再生ブロック：タップで再生
+    flash("画面をタップして再生", 6000);
+    document.addEventListener("click", () => {
+      remoteVideo.play().then(() => useVideoTexture(remoteVideo)).catch(() => {});
+    }, { once: true });
+  });
+  if (remoteVideo.readyState >= 1) tryPlay();
+  else remoteVideo.onloadedmetadata = tryPlay;
+}
+
+let peer = null, call = null;
+function startConnect() {
+  const room = $("roomInput").value.trim();
+  if (!room) { $("roomInput").focus(); return; }
+
+  requestGyroPermission();
+  enterFullscreen(false);
+
+  const status = $("setupStatus");
+  $("connectBtn").disabled = true;
+  status.textContent = "PeerJS接続中...";
+
+  const senderId = ROOM_PREFIX + room + "-sender";
+  const PEER_CONFIG = {
+    debug: 1,
+    config: {
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" },
+        { urls: "stun:stun2.l.google.com:19302" },
+        { urls: "stun:stun.cloudflare.com:3478" }
+      ]
+    }
+  };
+
+  let retry = 0;
+  const MAX_RETRY = 3;
+
+  function createPeer() {
+    peer = new Peer(PEER_CONFIG);
+    peer.on("open", onOpen);
+    peer.on("error", e => {
+      if (e.type === "server-error" && retry < MAX_RETRY) {
+        retry++;
+        status.textContent = `サーバー接続中... (${retry}/${MAX_RETRY}回目)`;
+        setTimeout(() => { peer.destroy(); createPeer(); }, 2000 * retry);
+      } else if (e.type === "peer-unavailable") {
+        status.textContent = "Senderが見つかりません。PCで先に配信を開始してください。";
+        $("connectBtn").disabled = false;
+      } else {
+        status.textContent = "PeerJSエラー: " + e.type;
+        $("connectBtn").disabled = false;
+      }
+    });
+  }
+
+  function onOpen() {
+    status.textContent = "Senderへ接続中...";
+    // 受信専用：ダミー映像で発信する
+    const c = document.createElement("canvas");
+    c.width = 2; c.height = 2;
+    c.getContext("2d").fillRect(0, 0, 2, 2);
+    const dummy = c.captureStream(1);
+
+    call = peer.call(senderId, dummy);
+    if (!call) {
+      status.textContent = "接続失敗（合言葉を確認してください）";
+      $("connectBtn").disabled = false;
+      return;
+    }
+    call.on("stream", stream => {
+      playRemote(stream);
+      startViewer();
+    });
+    openControl(senderId);
+    call.on("close", () => flash("接続が切断されました", 8000));
+    call.on("error", e => {
+      status.textContent = "エラー: " + e;
+      $("connectBtn").disabled = false;
+    });
+  }
+
+  createPeer();
+}
+
+/* PC（Sender）からの条件切り替え & 状態の送り返し */
+let ctrlConn = null;
+function openControl(senderId) {
+  const conn = peer.connect(senderId, { reliable: true });
+  if (!conn) return;
+  conn.on("open", () => { ctrlConn = conn; sendState(); });
+  conn.on("data", msg => {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "setMode") {
+      if (msg.mode === "table" || msg.mode === "air") S.mode = msg.mode;
+      if (msg.anchor === "marker" || msg.anchor === "gyro") S.anchor = msg.anchor;
+      saveSettings(); refreshUI(); onModeChanged(); sendState();
+    } else if (msg.type === "reset") {
+      resetPosition();
+    }
+  });
+  conn.on("close", () => { if (ctrlConn === conn) ctrlConn = null; });
+  conn.on("error", () => {});
+}
+function sendState() {
+  if (!ctrlConn || !ctrlConn.open) return;
+  try {
+    ctrlConn.send({
+      type: "state", mode: S.mode, anchor: S.anchor,
+      marker: markerVisible ? "認識中" : (markerLocked ? "保持中" : "未検出"),
+      gyro: !!devOri
+    });
+  } catch (_) {}
+}
+setInterval(sendState, 1000);
+
+/* テスト映像（PCなしで見え方を確認） */
+function startTest() {
+  requestGyroPermission();
+  enterFullscreen(false);
+  const c = document.createElement("canvas");
+  c.width = 1280; c.height = 720;
+  const g = c.getContext("2d");
+  const t0 = performance.now();
+  (function draw() {
+    const t = (performance.now() - t0) / 1000;
+    g.fillStyle = "#1e293b"; g.fillRect(0, 0, 1280, 720);
+    g.strokeStyle = "rgba(255,255,255,0.15)"; g.lineWidth = 2;
+    for (let x = 0; x <= 1280; x += 80) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 720); g.stroke(); }
+    for (let y = 0; y <= 720; y += 80) { g.beginPath(); g.moveTo(0, y); g.lineTo(1280, y); g.stroke(); }
+    const cols = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7"];
+    cols.forEach((col, i) => { g.fillStyle = col; g.fillRect(80 + i * 230, 80, 200, 120); });
+    g.fillStyle = "#fff"; g.font = "bold 96px sans-serif"; g.textAlign = "center";
+    g.fillText("TEST VIDEO", 640, 380);
+    g.font = "48px sans-serif";
+    g.fillText(new Date().toLocaleTimeString("ja-JP"), 640, 460);
+    g.fillStyle = "#facc15";
+    g.beginPath(); g.arc(640 + Math.cos(t * 2) * 480, 590 + Math.sin(t * 4) * 50, 40, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = "#fff"; g.lineWidth = 8; g.strokeRect(4, 4, 1272, 712);
+    requestAnimationFrame(draw);
+  })();
+  const stream = c.captureStream(30);
+  const tv = document.createElement("video");
+  tv.id = "testVideo"; tv.muted = true; tv.playsInline = true; tv.setAttribute("playsinline", "");
+  tv.style.cssText = "position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;";
+  document.body.appendChild(tv);
+  tv.srcObject = stream;
+  tv.play().then(() => useVideoTexture(tv)).catch(() => useVideoTexture(tv));
+  startViewer();
+}
+
+/* =========================================================
+   UIイベント
+   ========================================================= */
+$("connectBtn").addEventListener("click", startConnect);
+$("testBtn").addEventListener("click", startTest);
+$("roomInput").addEventListener("keydown", e => { if (e.key === "Enter") startConnect(); });
+
+$("menuBtn").addEventListener("click", () => {
+  const open = $("panel").classList.toggle("open");
+  $("menuBtn").textContent = open ? "✕" : "☰";
+  if (open) refreshUI();
+});
+$("resetBtn").addEventListener("click", resetPosition);
+$("fsBtn").addEventListener("click", () => enterFullscreen(true));
+$("quitBtn").addEventListener("click", () => location.reload());
+$("muteBtn").addEventListener("click", () => {
+  remoteVideo.muted = !remoteVideo.muted;
+  $("muteBtn").textContent = remoteVideo.muted ? "🔇 音声OFF" : "🔊 音声ON";
+});
+$("defaultsBtn").addEventListener("click", () => {
+  ["size", "tilt", "height", "offX", "offZ", "airDeg", "airPitch", "zoom", "ipd", "vshift", "disparity"]
+    .forEach(k => { S[k] = DEFAULTS[k]; });
+  saveSettings(); refreshUI();
+});
+
+// ダブルタップで位置リセット
+let lastTap = 0;
+out.addEventListener("touchend", e => {
+  const now = Date.now();
+  if (now - lastTap < 320) { resetPosition(); e.preventDefault(); }
+  lastTap = now;
+});
+out.addEventListener("dblclick", resetPosition);
+</script>
+</body>
+</html>

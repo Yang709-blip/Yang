@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AR Connect — Sender</title>
+  <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0c10; --panel: #15171e; --line: rgba(255,255,255,0.12);
+      --text: #e8e8f0; --sub: #9aa0b4; --accent: #5b8cff; --ok: #34d399; --warn: #fbbf24; --err: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    }
+    header { padding: 18px 24px 6px; }
+    .eyebrow { font-size: 11px; letter-spacing: .2em; color: var(--sub); }
+    h1 { font-size: 20px; margin: 6px 0 0; }
+    main {
+      display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+      gap: 18px; padding: 16px 24px 28px; max-width: 1280px;
+    }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+    .card + .card { margin-top: 14px; }
+    .card h2 { font-size: 13px; color: var(--sub); font-weight: 600; letter-spacing: .06em; margin: 0 0 12px; }
+
+    .preview { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 9; }
+    .preview video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+    .preview .empty {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      color: var(--sub); font-size: 14px;
+    }
+    .badge {
+      position: absolute; top: 10px; left: 10px; padding: 4px 10px; border-radius: 999px;
+      font-size: 12px; background: rgba(0,0,0,0.6); border: 1px solid var(--line);
+    }
+    .badge .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--sub); }
+    .badge.live .dot { background: var(--err); box-shadow: 0 0 8px var(--err); }
+    .info { font-size: 12px; color: var(--sub); margin-top: 8px; }
+
+    label.cap { display: block; font-size: 12px; color: var(--sub); margin: 12px 0 6px; }
+    label.cap:first-child { margin-top: 0; }
+    input[type=text], select {
+      width: 100%; padding: 10px 12px; font-size: 15px; color: var(--text);
+      background: #0e1015; border: 1px solid var(--line); border-radius: 10px; outline: none;
+    }
+    input[type=text]:focus, select:focus { border-color: var(--accent); }
+    .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .seg button, .btn {
+      padding: 10px 8px; border-radius: 10px; border: 1px solid var(--line);
+      background: #0e1015; color: var(--text); font-size: 14px; cursor: pointer;
+    }
+    .seg button.active { border-color: var(--accent); background: rgba(91,140,255,0.14); }
+    .seg button:disabled, .btn:disabled { opacity: .45; cursor: default; }
+    .primary {
+      width: 100%; margin-top: 14px; padding: 13px; font-size: 15px; font-weight: 700;
+      border: 0; border-radius: 12px; background: var(--accent); color: #fff; cursor: pointer;
+    }
+    .primary.stop { background: #3a1f26; color: var(--err); border: 1px solid rgba(248,113,113,0.4); }
+    .primary:disabled { opacity: .5; cursor: default; }
+    .check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 12px; }
+    .check input { width: 17px; height: 17px; accent-color: var(--accent); }
+    #status { font-size: 13px; min-height: 18px; margin-top: 10px; color: var(--warn); }
+    #status.ok { color: var(--ok); }
+    #status.err { color: var(--err); }
+
+    .viewer {
+      border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px;
+      display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; margin-bottom: 8px;
+    }
+    .viewer .name { font-weight: 600; }
+    .viewer .meta { grid-column: 1 / -1; color: var(--sub); font-size: 12px; }
+    .viewer .ice { font-size: 11px; color: var(--sub); }
+    .viewer .ice.ok { color: var(--ok); }
+    .muted { color: var(--sub); font-size: 13px; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    code { background: #0e1015; padding: 1px 6px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="eyebrow">AR CONNECT — SENDER</div>
+    <h1>PCから映像を配信する</h1>
+  </header>
+
+  <main>
+    <section>
+      <div class="card">
+        <div class="preview">
+          <video id="preview" autoplay playsinline muted></video>
+          <div class="empty" id="previewEmpty">映像ソースを選ぶとプレビューが表示されます</div>
+          <div class="badge" id="liveBadge"><span class="dot"></span><span id="liveText">待機中</span></div>
+        </div>
+        <div class="info" id="trackInfo">—</div>
+      </div>
+
+      <div class="card">
+        <h2>視聴側の提示条件（接続中の全員に送信）</h2>
+        <label class="cap">提示位置</label>
+        <div class="seg" id="condMode">
+          <button data-v="table">🟫 卓上</button>
+          <button data-v="air">☁️ 空中</button>
+        </div>
+        <label class="cap">固定方法</label>
+        <div class="seg" id="condAnchor">
+          <button data-v="marker">📍 マーカーあり</button>
+          <button data-v="gyro">🧭 マーカーなし</button>
+        </div>
+        <div class="row2">
+          <button class="btn" id="sendCondBtn">この条件を送信</button>
+          <button class="btn" id="resetAllBtn">🔄 位置リセットを送信</button>
+        </div>
+        <label class="check"><input type="checkbox" id="autoSendCond" checked> 新しく接続した視聴側にもこの条件を自動で送る</label>
+      </div>
+    </section>
+
+    <section>
+      <div class="card">
+        <h2>配信設定</h2>
+        <label class="cap">合言葉（スマホ側と同じもの）</label>
+        <input type="text" id="roomInput" placeholder="例: summer2025" autocomplete="off">
+
+        <label class="cap">映像ソース</label>
+        <div class="seg" id="srcSeg">
+          <button data-v="camera">📷 カメラ</button>
+          <button data-v="screen">🖥 画面共有</button>
+        </div>
+
+        <div id="cameraOpts">
+          <label class="cap">カメラ</label>
+          <select id="camSelect"><option value="">（既定のカメラ）</option></select>
+          <label class="cap">解像度</label>
+          <select id="resSelect">
+            <option value="640x360">640×360（軽い）</option>
+            <option value="1280x720" selected>1280×720</option>
+            <option value="1920x1080">1920×1080（高画質）</option>
+          </select>
+          <label class="check"><input type="checkbox" id="mirror"> 左右反転して送る</label>
+        </div>
+
+        <label class="cap">マイク</label>
+        <select id="micSelect"><option value="">（既定のマイク）</option></select>
+        <label class="check"><input type="checkbox" id="micOn" checked> 音声を送る</label>
+
+        <button class="primary" id="startBtn">配信を開始</button>
+        <div id="status"></div>
+      </div>
+
+      <div class="card">
+        <h2>接続中の視聴側 <span id="viewerCount" class="muted">(0)</span></h2>
+        <div id="viewerList"><div class="muted">まだ接続はありません</div></div>
+      </div>
+    </section>
+  </main>
+
+<script>
+const ROOM_PREFIX = "arconnect-room-";      // viewer と共通
+const STORE_KEY = "arsender-v1";
+const $ = id => document.getElementById(id);
+
+/* ---------------- 設定の保存 ---------------- */
+const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch (_) { return {}; } })();
+const st = Object.assign({ room: "", src: "camera", cam: "", res: "1280x720", mic: "", micOn: true, mirror: false,
+                           condMode: "table", condAnchor: "marker", autoSend: true }, saved);
+const QS = new URLSearchParams(location.search);
+if (QS.get("room")) st.room = QS.get("room");
+function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch (_) {} }
+
+$("roomInput").value = st.room;
+$("resSelect").value = st.res;
+$("micOn").checked = st.micOn;
+$("mirror").checked = st.mirror;
+$("autoSendCond").checked = st.autoSend;
+
+function paintSeg(id, v) {
+  $(id).querySelectorAll("button").forEach(b => b.classList.toggle("active", b.dataset.v === v));
+}
+function bindSeg(id, key, after) {
+  $(id).querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    st[key] = b.dataset.v; save(); paintSeg(id, st[key]); if (after) after();
+  }));
+  paintSeg(id, st[key]);
+}
+bindSeg("srcSeg", "src", () => { updateSrcUI(); if (localStream) restartSource(); });
+bindSeg("condMode", "condMode");
+bindSeg("condAnchor", "condAnchor");
+function updateSrcUI() { $("cameraOpts").style.display = st.src === "camera" ? "" : "none"; }
+updateSrcUI();
+
+/* ---------------- 状態表示 ---------------- */
+function setStatus(msg, kind) {
+  const el = $("status");
+  el.textContent = msg;
+  el.className = kind || "";
+}
+function setLive(on, text) {
+  $("liveBadge").classList.toggle("live", on);
+  $("liveText").textContent = text;
+}
+
+/* ---------------- デバイス一覧 ---------------- */
+async function listDevices() {
+  try {
+    const devs = await navigator.mediaDevices.enumerateDevices();
+    const fill = (sel, kind, cur) => {
+      const keep = sel.value || cur;
+      sel.innerHTML = '<option value="">（既定）</option>';
+      devs.filter(d => d.kind === kind).forEach((d, i) => {
+        const o = document.createElement("option");
+        o.value = d.deviceId;
+        o.textContent = d.label || `${kind === "videoinput" ? "カメラ" : "マイク"} ${i + 1}`;
+        sel.appendChild(o);
+      });
+      if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+    };
+    fill($("camSelect"), "videoinput", st.cam);
+    fill($("micSelect"), "audioinput", st.mic);
+  } catch (_) {}
+}
+navigator.mediaDevices && navigator.mediaDevices.addEventListener &&
+  navigator.mediaDevices.addEventListener("devicechange", listDevices);
+listDevices();
+
+/* ---------------- 映像・音声の取得 ---------------- */
+// 配信ストリームは「映像1本 + 音声1本」を固定で持ち、ソース変更時は replaceTrack で差し替える
+let localStream = null;
+let rawVideoStream = null;     // カメラ/画面の元ストリーム
+let mirrorCanvas = null, mirrorTimer = null;
+
+async function getVideoTrack() {
+  stopRawVideo();
+  if (st.src === "screen") {
+    const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false });
+    rawVideoStream = s;
+    const t = s.getVideoTracks()[0];
+    t.addEventListener("ended", () => {
+      setStatus("画面共有が終了しました。ソースを選び直してください。", "err");
+    });
+    return t;
+  }
+  const [w, h] = st.res.split("x").map(Number);
+  const v = { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: 30 } };
+  if (st.cam) v.deviceId = { exact: st.cam };
+  const s = await navigator.mediaDevices.getUserMedia({ video: v, audio: false });
+  rawVideoStream = s;
+  const t = s.getVideoTracks()[0];
+  return st.mirror ? makeMirroredTrack(s) : t;
+}
+
+function makeMirroredTrack(s) {
+  // 左右反転した映像を canvas 経由で作る
+  const v = document.createElement("video");
+  v.muted = true; v.playsInline = true; v.srcObject = s; v.play().catch(() => {});
+  mirrorCanvas = document.createElement("canvas");
+  const ctx = mirrorCanvas.getContext("2d");
+  const set = s.getVideoTracks()[0].getSettings();
+  mirrorCanvas.width = set.width || 1280; mirrorCanvas.height = set.height || 720;
+  const draw = () => {
+    if (v.videoWidth && (mirrorCanvas.width !== v.videoWidth || mirrorCanvas.height !== v.videoHeight)) {
+      mirrorCanvas.width = v.videoWidth; mirrorCanvas.height = v.videoHeight;
+    }
+    ctx.setTransform(-1, 0, 0, 1, mirrorCanvas.width, 0);
+    ctx.drawImage(v, 0, 0, mirrorCanvas.width, mirrorCanvas.height);
+  };
+  // バックグラウンドタブでも止まりにくいよう setInterval で描く
+  mirrorTimer = setInterval(draw, 1000 / 30);
+  return mirrorCanvas.captureStream(30).getVideoTracks()[0];
+}
+
+function stopRawVideo() {
+  if (mirrorTimer) { clearInterval(mirrorTimer); mirrorTimer = null; }
+  mirrorCanvas = null;
+  if (rawVideoStream) { rawVideoStream.getTracks().forEach(t => t.stop()); rawVideoStream = null; }
+}
+
+async function getAudioTrack() {
+  try {
+    const a = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    if (st.mic) a.deviceId = { exact: st.mic };
+    const s = await navigator.mediaDevices.getUserMedia({ audio: a, video: false });
+    const t = s.getAudioTracks()[0];
+    t.enabled = st.micOn;
+    return t;
+  } catch (e) {
+    return null; // マイクなしでも配信は続ける
+  }
+}
+
+function showPreview() {
+  const vt = localStream && localStream.getVideoTracks()[0];
+  $("preview").srcObject = vt ? new MediaStream([vt]) : null;
+  $("previewEmpty").style.display = vt ? "none" : "flex";
+  if (vt) {
+    const s = vt.getSettings();
+    const at = localStream.getAudioTracks()[0];
+    $("trackInfo").textContent =
+      `映像: ${st.src === "screen" ? "画面共有" : (vt.label || "カメラ")}` +
+      (s.width ? `（${s.width}×${s.height}${s.frameRate ? " / " + Math.round(s.frameRate) + "fps" : ""}）` : "") +
+      ` ・ 音声: ${at ? (at.enabled ? "ON" : "ミュート") : "なし"}`;
+  }
+}
+
+async function restartSource() {
+  try {
+    const vt = await getVideoTrack();
+    const old = localStream.getVideoTracks()[0];
+    if (old) { localStream.removeTrack(old); if (old !== vt) old.stop(); }
+    localStream.addTrack(vt);
+    for (const v of viewers.values()) replaceTrack(v.call, vt);
+    showPreview();
+    setStatus("映像ソースを切り替えました", "ok");
+  } catch (e) {
+    setStatus("映像の取得に失敗: " + (e.message || e.name), "err");
+  }
+}
+
+async function restartAudio() {
+  if (!localStream) return;
+  const at = await getAudioTrack();
+  const old = localStream.getAudioTracks()[0];
+  if (old) { localStream.removeTrack(old); old.stop(); }
+  if (at) {
+    localStream.addTrack(at);
+    for (const v of viewers.values()) replaceTrack(v.call, at);
+  }
+  showPreview();
+}
+
+function replaceTrack(call, track) {
+  if (!call || !call.peerConnection) return;
+  const sender = call.peerConnection.getSenders().find(s => s.track ? s.track.kind === track.kind : false)
+              || call.peerConnection.getSenders().find(s => !s.track);
+  if (sender) sender.replaceTrack(track).catch(() => {});
+}
+
+$("camSelect").addEventListener("change", e => { st.cam = e.target.value; save(); if (localStream && st.src === "camera") restartSource(); });
+$("resSelect").addEventListener("change", e => { st.res = e.target.value; save(); if (localStream && st.src === "camera") restartSource(); });
+$("mirror").addEventListener("change", e => { st.mirror = e.target.checked; save(); if (localStream && st.src === "camera") restartSource(); });
+$("micSelect").addEventListener("change", e => { st.mic = e.target.value; save(); restartAudio(); });
+$("micOn").addEventListener("change", e => {
+  st.micOn = e.target.checked; save();
+  if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = st.micOn);
+  showPreview();
+});
+
+/* ---------------- PeerJS ---------------- */
+let peer = null;
+const viewers = new Map(); // peerId -> { call, conn, state, ice, since }
+
+const PEER_CONFIG = {
+  debug: 1,
+  config: {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
+      { urls: "stun:stun.cloudflare.com:3478" }
+    ]
+  }
+};
+
+async function start() {
+  const room = $("roomInput").value.trim();
+  if (!room) { $("roomInput").focus(); return; }
+  st.room = room; save();
+  $("startBtn").disabled = true;
+
+  // 1) メディア取得
+  setStatus("映像を取得中...");
+  try {
+    const vt = await getVideoTrack();
+    localStream = new MediaStream([vt]);
+    const at = await getAudioTrack();
+    if (at) localStream.addTrack(at);
+    showPreview();
+    listDevices(); // 許可後はデバイス名が取れる
+  } catch (e) {
+    setStatus("映像の取得に失敗: " + (e.message || e.name), "err");
+    $("startBtn").disabled = false;
+    return;
+  }
+
+  // 2) PeerJS 登録（ID = arconnect-room-<合言葉>-sender）
+  connectPeer(room, 0);
+}
+
+function connectPeer(room, retry) {
+  setStatus("サーバーに接続中...");
+  peer = new Peer(ROOM_PREFIX + room + "-sender", PEER_CONFIG);
+
+  peer.on("open", () => {
+    setStatus(`配信中：スマホで合言葉「${room}」を入力して接続してください`, "ok");
+    setLive(true, "配信中");
+    $("startBtn").disabled = false;
+    $("startBtn").textContent = "配信を停止";
+    $("startBtn").classList.add("stop");
+    $("roomInput").disabled = true;
+  });
+
+  peer.on("call", call => {
+    call.answer(localStream);
+    const v = ensureViewer(call.peer);
+    v.call = call;
+    v.since = Date.now();
+    const pc = call.peerConnection;
+    if (pc) {
+      const upd = () => { v.ice = pc.iceConnectionState; renderViewers(); };
+      pc.addEventListener("iceconnectionstatechange", upd);
+      upd();
+    }
+    call.on("close", () => removeViewer(call.peer, "call"));
+    call.on("error", () => removeViewer(call.peer, "call"));
+    renderViewers();
+  });
+
+  peer.on("connection", conn => {
+    const v = ensureViewer(conn.peer);
+    v.conn = conn;
+    conn.on("open", () => {
+      if ($("autoSendCond").checked) sendTo(conn, condMsg());
+      renderViewers();
+    });
+    conn.on("data", msg => {
+      if (msg && msg.type === "state") { v.state = msg; renderViewers(); }
+    });
+    conn.on("close", () => { v.conn = null; renderViewers(); });
+  });
+
+  peer.on("disconnected", () => {
+    setStatus("シグナリングサーバーから切断されました。再接続中...", "err");
+    try { peer.reconnect(); } catch (_) {}
+  });
+
+  peer.on("error", e => {
+    if (e.type === "unavailable-id") {
+      setStatus("この合言葉は他のPCで配信中です。別の合言葉にするか、もう一方を停止してください。", "err");
+      stop(true);
+    } else if ((e.type === "server-error" || e.type === "network" || e.type === "socket-error") && retry < 3) {
+      setStatus(`サーバー接続を再試行中... (${retry + 1}/3)`);
+      try { peer.destroy(); } catch (_) {}
+      setTimeout(() => connectPeer(room, retry + 1), 2000 * (retry + 1));
+    } else if (e.type !== "peer-unavailable") {
+      setStatus("PeerJSエラー: " + e.type, "err");
+    }
+  });
+}
+
+function stop(keepStatus) {
+  for (const v of viewers.values()) {
+    try { v.call && v.call.close(); } catch (_) {}
+    try { v.conn && v.conn.close(); } catch (_) {}
+  }
+  viewers.clear();
+  if (peer) { try { peer.destroy(); } catch (_) {} peer = null; }
+  stopRawVideo();
+  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+  showPreview();
+  $("trackInfo").textContent = "—";
+  setLive(false, "待機中");
+  $("startBtn").disabled = false;
+  $("startBtn").textContent = "配信を開始";
+  $("startBtn").classList.remove("stop");
+  $("roomInput").disabled = false;
+  if (!keepStatus) setStatus("配信を停止しました");
+  renderViewers();
+}
+
+$("startBtn").addEventListener("click", () => { if (peer) stop(); else start(); });
+$("roomInput").addEventListener("keydown", e => { if (e.key === "Enter" && !peer) start(); });
+window.addEventListener("beforeunload", () => { if (peer) peer.destroy(); });
+
+/* ---------------- 視聴側の管理 ---------------- */
+function ensureViewer(id) {
+  if (!viewers.has(id)) viewers.set(id, { call: null, conn: null, state: null, ice: "new", since: Date.now() });
+  return viewers.get(id);
+}
+function removeViewer(id) {
+  const v = viewers.get(id);
+  if (!v) return;
+  try { v.conn && v.conn.close(); } catch (_) {}
+  viewers.delete(id);
+  renderViewers();
+}
+
+function condMsg() { return { type: "setMode", mode: st.condMode, anchor: st.condAnchor }; }
+function sendTo(conn, msg) { try { if (conn && conn.open) conn.send(msg); } catch (_) {} }
+function broadcast(msg) {
+  let n = 0;
+  for (const v of viewers.values()) if (v.conn && v.conn.open) { sendTo(v.conn, msg); n++; }
+  return n;
+}
+
+$("sendCondBtn").addEventListener("click", () => {
+  const n = broadcast(condMsg());
+  setStatus(n ? `提示条件を ${n} 台に送信しました` : "条件を受け取れる視聴側が接続していません", n ? "ok" : "err");
+});
+$("resetAllBtn").addEventListener("click", () => {
+  const n = broadcast({ type: "reset" });
+  setStatus(n ? `位置リセットを ${n} 台に送信しました` : "接続中の視聴側がありません", n ? "ok" : "err");
+});
+$("autoSendCond").addEventListener("change", e => { st.autoSend = e.target.checked; save(); });
+
+const MODE_JA = { table: "卓上", air: "空中" };
+const ANCHOR_JA = { marker: "マーカーあり", gyro: "マーカーなし" };
+function renderViewers() {
+  const list = $("viewerList");
+  const arr = [...viewers.entries()].filter(([, v]) => v.call);
+  $("viewerCount").textContent = `(${arr.length})`;
+  if (!arr.length) { list.innerHTML = '<div class="muted">まだ接続はありません</div>'; return; }
+  list.innerHTML = "";
+  arr.forEach(([id, v], i) => {
+    const s = v.state;
+    const el = document.createElement("div");
+    el.className = "viewer";
+    const iceOk = v.ice === "connected" || v.ice === "completed";
+    el.innerHTML = `
+      <div class="name">視聴側 ${i + 1}</div>
+      <div class="ice ${iceOk ? "ok" : ""}">${iceOk ? "● 接続中" : v.ice}</div>
+      <div class="meta">${s
+        ? `${MODE_JA[s.mode] || s.mode}・${ANCHOR_JA[s.anchor] || s.anchor}` +
+          (s.anchor === "marker" ? `・マーカー${s.marker}` : "") + `・ジャイロ${s.gyro ? "あり" : "なし"}`
+        : (v.conn ? "状態を取得中..." : "状態不明（旧バージョンのviewer）")}</div>`;
+    list.appendChild(el);
+  });
+}
+setInterval(renderViewers, 2000);
+</script>
+</body>
+</html>
